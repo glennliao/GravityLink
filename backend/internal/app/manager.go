@@ -49,6 +49,7 @@ type setupRequest struct {
 }
 
 type databaseInput struct {
+	Driver   string `json:"driver"`
 	Host     string `json:"host"`
 	Port     string `json:"port"`
 	Database string `json:"database"`
@@ -237,10 +238,10 @@ func (m *Manager) activate(cfg config.Config, persist bool) error {
 		return err
 	}
 
-	db, err := database.ConnectMySQL(cfg.MySQLDSN)
+	db, err := database.Connect(cfg.Driver(), cfg.DatabaseDSN())
 	if err != nil {
-		m.reason = "MySQL connection failed: " + err.Error()
-		return fmt.Errorf("connect mysql: %w", err)
+		m.reason = "Database connection failed"
+		return fmt.Errorf("connect database: %w", err)
 	}
 	closeDB := true
 	defer func() {
@@ -251,7 +252,7 @@ func (m *Manager) activate(cfg config.Config, persist bool) error {
 		}
 	}()
 	if err := database.EnsureSchema(db); err != nil {
-		m.reason = "MySQL schema initialization failed: " + err.Error()
+		m.reason = "Database schema initialization failed: " + err.Error()
 		return fmt.Errorf("initialize schema: %w", err)
 	}
 	authService := service.NewAuthService(db)
@@ -325,7 +326,8 @@ func (m *Manager) setupStatus(w http.ResponseWriter, _ *http.Request) {
 		"environment":    m.cfg.AppEnv,
 		"database": map[string]any{
 			"host": m.cfg.MySQLHost, "port": m.cfg.MySQLPort, "database": m.cfg.MySQLDatabase,
-			"user": m.cfg.MySQLUser, "params": m.cfg.MySQLParams, "dsn_configured": m.cfg.MySQLDSN != "",
+			"user": m.cfg.MySQLUser, "params": m.cfg.MySQLParams,
+			"driver": m.cfg.Driver(), "dsn_configured": m.cfg.DatabaseDSN() != "",
 		},
 		"redis": map[string]any{
 			"host": m.cfg.RedisHost, "port": m.cfg.RedisPort, "db": m.cfg.RedisDB,
@@ -482,9 +484,10 @@ func (m *Manager) testDatabase(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	cfg := m.configFromInput(input)
-	db, err := database.ConnectMySQL(cfg.MySQLDSN)
+	db, err := database.Connect(cfg.Driver(), cfg.DatabaseDSN())
 	if err != nil {
-		writeError(w, http.StatusBadRequest, 4001, "MySQL 连接失败："+err.Error())
+		m.logger.Warn("test database connection failed", "driver", cfg.Driver(), "error", err)
+		writeError(w, http.StatusBadRequest, 4001, "数据库连接失败，请检查连接配置")
 		return
 	}
 	if sqlDB, dbErr := db.DB(); dbErr == nil {
@@ -503,7 +506,7 @@ func (m *Manager) testDatabase(w http.ResponseWriter, r *http.Request) {
 	if err := m.saveDraft(cfg); err != nil {
 		m.logger.Warn("save database draft failed", "error", err)
 	}
-	writeOK(w, map[string]any{"mysql": true, "redis": true, "schema_ready": schemaReady})
+	writeOK(w, map[string]any{"mysql": cfg.Driver() == config.DriverMySQL, "driver": cfg.Driver(), "database": true, "redis": true, "schema_ready": schemaReady})
 }
 
 func (m *Manager) completeSetup(w http.ResponseWriter, r *http.Request) {
@@ -537,8 +540,8 @@ func (m *Manager) completeSetup(w http.ResponseWriter, r *http.Request) {
 func friendlySetupError(err error) string {
 	msg := err.Error()
 	switch {
-	case strings.Contains(msg, "connect mysql"):
-		return "无法连接 MySQL，请返回数据服务步骤检查连接配置"
+	case strings.Contains(msg, "connect database"):
+		return "无法连接数据库，请返回数据服务步骤检查连接配置"
 	case strings.Contains(msg, "initialize schema"), strings.Contains(msg, "数据库表结构"):
 		return "数据库结构初始化失败：" + msg
 	case strings.Contains(msg, "create super administrator"):
@@ -561,19 +564,28 @@ func (m *Manager) configFromInput(input setupRequest) config.Config {
 	cfg := m.cfg
 	m.mu.RUnlock()
 
-	cfg.MySQLHost = strings.TrimSpace(input.Database.Host)
-	cfg.MySQLPort = strings.TrimSpace(input.Database.Port)
-	cfg.MySQLDatabase = strings.TrimSpace(input.Database.Database)
-	cfg.MySQLUser = strings.TrimSpace(input.Database.User)
-	// 空密码时保留 draft 中已保存的值（Logto OAuth 页面跳转会丢失前端表单状态）
-	if input.Database.Password != "" {
-		cfg.MySQLPassword = input.Database.Password
+	if driver := strings.TrimSpace(input.Database.Driver); driver != "" {
+		cfg.DatabaseDriver = driver
 	}
-	// params 为空时保留默认值（charset/parseTime 等），避免拼出无参数的 DSN
-	if params := strings.TrimSpace(input.Database.Params); params != "" {
-		cfg.MySQLParams = params
+	if cfg.Driver() == config.DriverPostgres {
+		if dsn := strings.TrimSpace(input.Database.DSN); dsn != "" {
+			cfg.PostgresDSN = dsn
+		}
+	} else {
+		cfg.MySQLHost = strings.TrimSpace(input.Database.Host)
+		cfg.MySQLPort = strings.TrimSpace(input.Database.Port)
+		cfg.MySQLDatabase = strings.TrimSpace(input.Database.Database)
+		cfg.MySQLUser = strings.TrimSpace(input.Database.User)
+		// 空密码时保留 draft 中已保存的值（Logto OAuth 页面跳转会丢失前端表单状态）
+		if input.Database.Password != "" {
+			cfg.MySQLPassword = input.Database.Password
+		}
+		// params 为空时保留默认值（charset/parseTime 等），避免拼出无参数的 DSN
+		if params := strings.TrimSpace(input.Database.Params); params != "" {
+			cfg.MySQLParams = params
+		}
+		cfg.MySQLDSN = strings.TrimSpace(input.Database.DSN)
 	}
-	cfg.MySQLDSN = strings.TrimSpace(input.Database.DSN)
 	cfg.RedisHost = strings.TrimSpace(input.Redis.Host)
 	cfg.RedisPort = strings.TrimSpace(input.Redis.Port)
 	cfg.RedisAddr = strings.TrimSpace(input.Redis.Addr)

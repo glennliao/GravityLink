@@ -2,7 +2,14 @@
 
 > 适用场景：服务器已有 MySQL 和 Redis 实例，只需部署 GravityLink 应用。
 
-## 前置条件
+
+## 外部 PostgreSQL
+
+使用支持 PostgreSQL 的应用镜像，在初始化向导「数据服务」选择 PostgreSQL，填写连接 URL，再填写 Redis 配置。可用 `DB_DRIVER=postgres` 和 `POSTGRES_DSN` 预填连接。数据库应预先创建，应用账号需要建表、迁移和读写权限。
+
+Docker 镜像默认以 Asia/Shanghai 为应用时区。保留此设置可沿用现有统计的日期口径。迁移已有 MySQL 数据时，应在独立环境验证原短码、域名、序列和访问统计。
+
+## MySQL 部署前置条件
 
 - 服务器已安装 Docker 20.10+ 和 Docker Compose v2
 - 已有可连通的 MySQL 8.0+ 实例

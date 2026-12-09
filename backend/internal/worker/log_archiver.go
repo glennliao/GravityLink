@@ -38,7 +38,10 @@ func (a *LogArchiver) Start(ctx context.Context) {
 }
 
 func (a *LogArchiver) Archive(ctx context.Context, before time.Time) error {
-	cutoff := before.Format("2006-01-02 15:04:05")
+	var cutoff any = before.Format("2006-01-02 15:04:05")
+	if a.db.Dialector.Name() == "postgres" {
+		cutoff = before
+	}
 	columns := "id, link_id, visited_at, ip, country, province, city, isp, device, os, browser, referer, via_transit, created_at"
 	if a.db.Migrator().HasColumn("access_logs_archive", "source_app") {
 		columns += ", source_app"

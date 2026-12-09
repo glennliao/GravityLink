@@ -50,7 +50,7 @@ English overview is included below.
 |----|------|
 | 后端 | Go、Gin、GORM |
 | 前端 | Vue 3、TypeScript、Vite、Naive UI、Pinia、ECharts |
-| 存储 | MySQL 8、Redis 7 |
+| 存储 | MySQL 8 或 PostgreSQL 17，以及 Redis 7 |
 | 部署 | Docker / Docker Compose、预构建镜像 `5plus1/gravitylink` |
 | 可选 | Logto（企业 SSO）；IP 地域库已随镜像内置 |
 
@@ -97,7 +97,7 @@ docker compose -f deploy/docker-compose.external-db.yml up -d
 
 ## 首次初始化
 
-MySQL / Redis 连接信息与认证方式**不需要提前写进配置文件**。首次打开管理端会进入初始化向导：
+数据库 / Redis 连接信息与认证方式**不需要提前写进配置文件**。首次打开管理端会进入初始化向导：
 
 1. **数据服务**：填写 MySQL / Redis，先「测试连接」再进入下一步。
 2. **管理员身份**：本地账号（bcrypt）或 Logto OIDC 二选一。

@@ -172,7 +172,7 @@ type LandingPage struct {
 
 type RoutingStrategy struct {
 	ID        uint64    `gorm:"primaryKey;autoIncrement"`
-	LinkID    uint64    `gorm:"not null;uniqueIndex:uk_link_id"`
+	LinkID    uint64    `gorm:"not null;uniqueIndex:uk_routing_strategy_link_id"`
 	Mode      string    `gorm:"type:enum('round_robin','weighted','time_based','geo_device');not null"`
 	CreatedAt time.Time `gorm:"not null"`
 	UpdatedAt time.Time `gorm:"not null"`
@@ -257,8 +257,8 @@ type SystemConfig struct {
 type ApiKey struct {
 	ID          uint64  `gorm:"primaryKey;autoIncrement"`
 	Name        string  `gorm:"size:64;not null;uniqueIndex:uk_name_user"`
-	TokenHash   string  `gorm:"size:64;not null;uniqueIndex:uk_token_hash"`
-	HmacSecret  *string `gorm:"size:64"` // 创建时明文返回，之后存 hash
+	TokenHash   string  `gorm:"size:64;not null;uniqueIndex:uk_api_key_token_hash" json:"-"`
+	HmacSecret  *string `gorm:"size:64" json:"-"` // 创建时明文返回，之后存 hash
 	SignEnabled bool    `gorm:"not null;default:false"`
 	Quota       *uint   `gorm:"column:quota"`
 	Used        uint    `gorm:"not null;default:0"`

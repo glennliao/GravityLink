@@ -181,7 +181,7 @@ func (s *LandingService) renderPreviewOf(page model.LandingPage) (string, error)
 // linkID 用于调用方记录访问日志；渲染失败时返回 0。
 func (s *LandingService) RenderByCode(ctx context.Context, code string) (string, int, uint64, error) {
 	var link model.Link
-	err := s.db.WithContext(ctx).Where("code = ?", code).First(&link).Error
+	err := s.db.WithContext(ctx).Scopes(shortCodeEquals("code", code)).First(&link).Error
 	if errors.Is(err, gorm.ErrRecordNotFound) {
 		return "", http.StatusNotFound, 0, ErrLinkNotFound
 	}

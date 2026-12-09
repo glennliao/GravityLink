@@ -20,7 +20,7 @@ func registerHealthRoutes(group *gin.RouterGroup, deps Dependencies) {
 			return
 		}
 		if err := sqlDB.PingContext(ctx); err != nil {
-			response.Error(c, 500, 5000, "mysql unavailable")
+			response.Error(c, 500, 5000, "database unavailable")
 			return
 		}
 		if err := deps.Redis.Ping(ctx).Err(); err != nil {

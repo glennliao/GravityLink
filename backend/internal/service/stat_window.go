@@ -51,7 +51,7 @@ func (s *StatService) Window(ctx context.Context, linkID uint64, start, end time
 	result.PV = counts.PV
 	result.UV = counts.UV
 	var daily []DailyPoint
-	if err := s.windowLogs(ctx, linkID, start, end).Select("DATE_FORMAT(visited_at,'%Y-%m-%d') AS date,COUNT(*) AS pv,COUNT(DISTINCT ip) AS uv").Group("date").Order("date").Scan(&daily).Error; err != nil {
+	if err := s.windowLogs(ctx, linkID, start, end).Select(s.dayBucket() + " AS date,COUNT(*) AS pv,COUNT(DISTINCT ip) AS uv").Group("date").Order("date").Scan(&daily).Error; err != nil {
 		return result, err
 	}
 	byDate := map[string]DailyPoint{}
@@ -95,8 +95,12 @@ func (s *StatService) Window(ctx context.Context, linkID uint64, start, end time
 		return result, err
 	}
 	// Referer 域名（空视为直接访问）
+	refererDomain := `COALESCE(NULLIF(SUBSTRING_INDEX(SUBSTRING_INDEX(referer, '://', -1), '/', 1), ''), '直接访问')`
+	if s.db.Dialector.Name() == "postgres" {
+		refererDomain = `COALESCE(NULLIF(SPLIT_PART(regexp_replace(referer, '^[a-zA-Z][a-zA-Z0-9+.-]*://', ''), '/', 1), ''), '直接访问')`
+	}
 	if err := s.windowLogs(ctx, linkID, start, end).
-		Select(`COALESCE(NULLIF(SUBSTRING_INDEX(SUBSTRING_INDEX(referer, '://', -1), '/', 1), ''), '直接访问') AS label, COUNT(*) AS value`).
+		Select(refererDomain + " AS label, COUNT(*) AS value").
 		Group("label").Order("value DESC,label").Limit(20).
 		Scan(&result.Source.Referer).Error; err != nil {
 		return result, err
@@ -112,7 +116,11 @@ func (s *StatService) RollingHourly(ctx context.Context, linkID uint64, end time
 		Bucket int
 		PV     uint64
 	}
-	if err := s.windowLogs(ctx, linkID, start, end).Select("FLOOR(TIMESTAMPDIFF(SECOND, ?, visited_at)/3600) AS bucket,COUNT(*) AS pv", start).Group("bucket").Scan(&counts).Error; err != nil {
+	bucket := "FLOOR(TIMESTAMPDIFF(SECOND, ?, visited_at)/3600)"
+	if s.db.Dialector.Name() == "postgres" {
+		bucket = "FLOOR(EXTRACT(EPOCH FROM visited_at - CAST(? AS timestamptz))/3600)::integer"
+	}
+	if err := s.windowLogs(ctx, linkID, start, end).Select(bucket+" AS bucket,COUNT(*) AS pv", start).Group("bucket").Scan(&counts).Error; err != nil {
 		return nil, err
 	}
 	result := make([]HourlyPoint, 24)

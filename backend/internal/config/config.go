@@ -12,7 +12,14 @@ import (
 	"time"
 )
 
+const (
+	DriverMySQL    = "mysql"
+	DriverPostgres = "postgres"
+)
+
 type Config struct {
+	DatabaseDriver       string
+	PostgresDSN          string
 	AppEnv               string
 	HTTPAddr             string
 	AdminHTTPAddr        string
@@ -49,6 +56,8 @@ type Config struct {
 }
 
 type FileConfig struct {
+	DatabaseDriver       string   `json:"database_driver,omitempty"`
+	PostgresDSN          string   `json:"postgres_dsn,omitempty"`
 	AppEnv               string   `json:"app_env"`
 	MySQLHost            string   `json:"mysql_host"`
 	MySQLPort            string   `json:"mysql_port"`
@@ -183,10 +192,21 @@ func resetMarkerPath(path string) string {
 	return path + ".reset"
 }
 
+func (c Config) Driver() string {
+	return first(strings.ToLower(strings.TrimSpace(c.DatabaseDriver)), DriverMySQL)
+}
+
+func (c Config) DatabaseDSN() string {
+	if c.Driver() == DriverPostgres {
+		return c.PostgresDSN
+	}
+	return c.MySQLDSN
+}
+
 func (c Config) MissingRuntimeConfig() []string {
 	var missing []string
-	if c.MySQLDSN == "" {
-		missing = append(missing, "mysql")
+	if c.DatabaseDSN() == "" {
+		missing = append(missing, c.Driver())
 	}
 	if c.RedisAddr == "" {
 		missing = append(missing, "redis")
@@ -236,6 +256,8 @@ func loadFile(path string) (FileConfig, error) {
 
 func applyFile(cfg *Config, file FileConfig) {
 	cfg.AppEnv = first(file.AppEnv, cfg.AppEnv)
+	cfg.DatabaseDriver = file.DatabaseDriver
+	cfg.PostgresDSN = file.PostgresDSN
 	cfg.MySQLHost = first(file.MySQLHost, cfg.MySQLHost)
 	cfg.MySQLPort = first(file.MySQLPort, cfg.MySQLPort)
 	cfg.MySQLDatabase = first(file.MySQLDatabase, cfg.MySQLDatabase)
@@ -276,6 +298,8 @@ func applyEnvironment(cfg *Config) {
 	setString("APP_ENV", &cfg.AppEnv)
 	setString("HTTP_ADDR", &cfg.HTTPAddr)
 	setString("ADMIN_HTTP_ADDR", &cfg.AdminHTTPAddr)
+	setString("DB_DRIVER", &cfg.DatabaseDriver)
+	setString("POSTGRES_DSN", &cfg.PostgresDSN)
 	setString("MYSQL_HOST", &cfg.MySQLHost)
 	setString("MYSQL_PORT", &cfg.MySQLPort)
 	setString("MYSQL_DATABASE", &cfg.MySQLDatabase)
@@ -319,6 +343,7 @@ func anyEnvironmentSet(keys ...string) bool {
 
 func fileFromConfig(cfg Config) FileConfig {
 	return FileConfig{
+		DatabaseDriver: cfg.DatabaseDriver, PostgresDSN: cfg.PostgresDSN,
 		AppEnv: cfg.AppEnv, MySQLHost: cfg.MySQLHost, MySQLPort: cfg.MySQLPort,
 		MySQLDatabase: cfg.MySQLDatabase, MySQLUser: cfg.MySQLUser, MySQLPassword: cfg.MySQLPassword,
 		MySQLParams: cfg.MySQLParams, MySQLDSN: cfg.MySQLDSN, RedisHost: cfg.RedisHost,

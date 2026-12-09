@@ -32,9 +32,9 @@ func main() {
 	}
 
 	cfg := config.Load()
-	db, err := database.ConnectMySQL(cfg.MySQLDSN)
+	db, err := database.Connect(cfg.Driver(), cfg.DatabaseDSN())
 	if err != nil {
-		logger.Error("connect mysql failed", "error", err)
+		logger.Error("connect database failed", "error", err)
 		os.Exit(1)
 	}
 

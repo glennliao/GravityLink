@@ -47,7 +47,7 @@ func registerAPIKeyRoutes(group *gin.RouterGroup, svc *service.APIKeyService) {
 			response.Error(c, http.StatusBadRequest, 4000, err.Error())
 			return
 		}
-		// Token/HmacSecret 仅本次返回；后续 List/Get 只见 hash，不可恢复
+		// Token and signing secret are returned only when the key is created.
 		response.OK(c, gin.H{
 			"id":           result.ApiKey.ID,
 			"name":         result.ApiKey.Name,
@@ -58,6 +58,10 @@ func registerAPIKeyRoutes(group *gin.RouterGroup, svc *service.APIKeyService) {
 	})
 
 	group.PUT("/api-keys/:id", func(c *gin.Context) {
+		user, ok := getAuthUser(c)
+		if !ok {
+			return
+		}
 		id, ok := parseIDParam(c)
 		if !ok {
 			return
@@ -67,7 +71,7 @@ func registerAPIKeyRoutes(group *gin.RouterGroup, svc *service.APIKeyService) {
 			response.Error(c, http.StatusBadRequest, 4001, "invalid input")
 			return
 		}
-		key, err := svc.UpdateKey(c.Request.Context(), id, input)
+		key, err := svc.UpdateKey(c.Request.Context(), id, input, user.ID)
 		if err != nil {
 			writeAPIKeyError(c, err)
 			return

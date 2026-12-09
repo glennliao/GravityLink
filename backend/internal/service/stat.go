@@ -142,6 +142,20 @@ func (s *StatService) DailyAll(ctx context.Context, start, end time.Time) ([]Dai
 }
 
 // dailyFromLogs 按日聚合：优先 access_logs，缺失日回退 stat_daily，并补齐区间空日。
+func (s *StatService) dayBucket() string {
+	if s.db.Dialector.Name() == "postgres" {
+		return "TO_CHAR(visited_at, 'YYYY-MM-DD')"
+	}
+	return "DATE_FORMAT(visited_at, '%Y-%m-%d')"
+}
+
+func (s *StatService) hourBucket() string {
+	if s.db.Dialector.Name() == "postgres" {
+		return "EXTRACT(HOUR FROM visited_at)::integer"
+	}
+	return "HOUR(visited_at)"
+}
+
 func (s *StatService) dailyFromLogs(ctx context.Context, linkID uint64, start, end time.Time) ([]DailyPoint, error) {
 	var logRows []struct {
 		Date string
@@ -149,7 +163,7 @@ func (s *StatService) dailyFromLogs(ctx context.Context, linkID uint64, start, e
 		UV   uint64
 	}
 	q := s.windowLogs(ctx, linkID, start, end).
-		Select("DATE_FORMAT(visited_at,'%Y-%m-%d') AS date, COUNT(*) AS pv, COUNT(DISTINCT ip) AS uv").
+		Select(s.dayBucket() + " AS date, COUNT(*) AS pv, COUNT(DISTINCT ip) AS uv").
 		Group("date")
 	if err := q.Scan(&logRows).Error; err != nil {
 		return nil, err
@@ -224,11 +238,13 @@ func (s *StatService) HourlyAll(ctx context.Context, date time.Time) ([]HourlyPo
 			Hr uint8
 			PV int64
 		}
-		s.db.WithContext(ctx).Table("access_logs").
-			Select("HOUR(visited_at) AS hr, COUNT(*) AS pv").
+		if err := s.db.WithContext(ctx).Table("access_logs").
+			Select(s.hourBucket()+" AS hr, COUNT(*) AS pv").
 			Where("visited_at >= ?", today).
-			Group("HOUR(visited_at)").
-			Scan(&hourRows)
+			Group("hr").
+			Scan(&hourRows).Error; err != nil {
+			return nil, err
+		}
 		for _, r := range hourRows {
 			if int(r.Hr) < len(points) {
 				points[r.Hr].PV += uint64(r.PV)
@@ -268,11 +284,13 @@ func (s *StatService) Hourly(ctx context.Context, linkID uint64, date time.Time)
 			Hr uint8
 			PV int64
 		}
-		s.db.WithContext(ctx).Table("access_logs").
-			Select("HOUR(visited_at) AS hr, COUNT(*) AS pv").
+		if err := s.db.WithContext(ctx).Table("access_logs").
+			Select(s.hourBucket()+" AS hr, COUNT(*) AS pv").
 			Where("link_id = ? AND visited_at >= ?", linkID, today).
-			Group("HOUR(visited_at)").
-			Scan(&hourRows)
+			Group("hr").
+			Scan(&hourRows).Error; err != nil {
+			return nil, err
+		}
 		for _, r := range hourRows {
 			if int(r.Hr) < len(points) {
 				points[r.Hr].PV += uint64(r.PV)
@@ -353,7 +371,7 @@ func (s *StatService) HourlyRange(ctx context.Context, linkID uint64, start, end
 	}
 	sql := "SELECT stat_hour AS hour, SUM(pv) AS pv FROM stat_hourly WHERE stat_date BETWEEN ? AND ? AND stat_date < ?" + scope + " GROUP BY stat_hour"
 	if start.Format("2006-01-02") <= today && end.Format("2006-01-02") >= today {
-		sql += " UNION ALL SELECT HOUR(visited_at) AS hour, COUNT(*) AS pv FROM access_logs WHERE visited_at >= ? AND visited_at < ?" + scope + " GROUP BY HOUR(visited_at)"
+		sql += " UNION ALL SELECT " + s.hourBucket() + " AS hour, COUNT(*) AS pv FROM access_logs WHERE visited_at >= ? AND visited_at < ?" + scope + " GROUP BY hour"
 		args = append(args, today, time.Now().AddDate(0, 0, 1).Format("2006-01-02"))
 		if linkID > 0 {
 			args = append(args, linkID)
@@ -491,7 +509,11 @@ func (s *StatService) ListVisitors(ctx context.Context, q VisitorLogQuery) (Visi
 	}
 	if q.Keyword != "" {
 		kw := "%" + q.Keyword + "%"
-		query = query.Where("access_logs.ip LIKE ? OR links.code LIKE ? OR COALESCE(links.title,'') LIKE ?", kw, kw, kw)
+		predicate := "access_logs.ip LIKE ? OR links.code LIKE ? OR COALESCE(links.title,'') LIKE ?"
+		if s.db.Dialector.Name() == "postgres" {
+			predicate = "access_logs.ip ILIKE ? OR links.code ILIKE ? OR COALESCE(links.title,'') ILIKE ?"
+		}
+		query = query.Where(predicate, kw, kw, kw)
 	}
 
 	if err := query.Count(&result.Total).Error; err != nil {

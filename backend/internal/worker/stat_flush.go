@@ -21,7 +21,7 @@ const (
 	statPrefixHourly = "stat:hourly:"
 )
 
-// StatFlusher 周期性把 Redis 中的访问计数（非今日）落盘到 MySQL 聚合表：
+// StatFlusher 周期性把 Redis 中的访问计数（非今日）落盘到数据库聚合表：
 // stat:pv/uv:{link}:{day} → stat_daily，stat:hourly:{link}:{day}:{hour} → stat_hourly，
 // stat:dev:{link}:{day} → stat_device，stat:geo:{link}:{day} → stat_geo。
 // 今日 key 保留在 Redis，供读接口叠加实时值。
@@ -107,6 +107,7 @@ func (f *StatFlusher) flushDaily(ctx context.Context, today string) error {
 		}
 		row := model.StatDaily{LinkID: target.linkID, StatDate: statDate, PV: pv, UV: uint64(uv), IPCount: uint64(uv)}
 		if err := f.db.WithContext(ctx).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "link_id"}, {Name: "stat_date"}},
 			DoUpdates: clause.AssignmentColumns([]string{"pv", "uv", "ip_count"}),
 		}).Create(&row).Error; err != nil {
 			return err
@@ -148,6 +149,7 @@ func (f *StatFlusher) flushHourly(ctx context.Context, today string) error {
 		}
 		row := model.StatHourly{LinkID: linkID, StatDate: statDate, StatHour: uint8(hour64), PV: pv}
 		if err := f.db.WithContext(ctx).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "link_id"}, {Name: "stat_date"}, {Name: "stat_hour"}},
 			DoUpdates: clause.AssignmentColumns([]string{"pv"}),
 		}).Create(&row).Error; err != nil {
 			return err
@@ -203,6 +205,7 @@ func (f *StatFlusher) flushDevice(ctx context.Context, today string) error {
 		}
 
 		if err := f.db.WithContext(ctx).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "link_id"}, {Name: "stat_date"}, {Name: "device"}, {Name: "os"}, {Name: "browser"}},
 			DoUpdates: clause.AssignmentColumns([]string{"pv"}),
 		}).CreateInBatches(rows, 100).Error; err != nil {
 			return err
@@ -258,6 +261,7 @@ func (f *StatFlusher) flushGeo(ctx context.Context, today string) error {
 		}
 
 		if err := f.db.WithContext(ctx).Clauses(clause.OnConflict{
+			Columns:   []clause.Column{{Name: "link_id"}, {Name: "stat_date"}, {Name: "country"}, {Name: "province"}},
 			DoUpdates: clause.AssignmentColumns([]string{"pv"}),
 		}).CreateInBatches(rows, 100).Error; err != nil {
 			return err

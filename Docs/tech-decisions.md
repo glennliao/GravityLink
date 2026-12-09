@@ -8,7 +8,7 @@
 | Web 框架 | Gin | 生态最成熟，new-api 同款，社区资源丰富，性能满足需求 |
 | 前端框架 | Vue 3 + TypeScript | 组合式 API，类型安全，生态成熟 |
 | 前端构建 | Vite | 管理端开发热更新快，生产可独立部署在受限管理域名下 |
-| 主数据库 | MySQL 8.0+ | 兼容旧版数据，运维成本低，开源用户门槛最低 |
+| 主数据库 | MySQL 8.0+ / PostgreSQL 17 | MySQL 沿用既有部署。新实例可在初始化向导选择 PostgreSQL。 |
 | 缓存 | Redis 7+ | 热路径缓存（短链映射）+ 统计预聚合 + 访问日志队列 |
 | ORM | GORM | Go 生态最成熟的 ORM，支持自动迁移 |
 | 身份认证 | Logto（自托管） | 用户已有现成部署，支持 OIDC 标准，Web UI 完善 |
@@ -23,7 +23,7 @@
 - Go 使用 `//go:embed` 内嵌公网落地页 CSS/JS 和 Vue 管理端构建产物，生产只需要一个 GravityLink 应用容器。
 - 应用容器默认暴露两个端口：`8080` 为后端 API/公网短链路由，`8081` 为管理端前端；管理端端口内的 `/api/*` 会转给同一个后端 handler。
 - Vue 管理端用于后台运营，不作为公网用户入口；生产环境应部署在管理域名并通过 Nginx/IP 白名单/认证限制访问。
-- 服务运行依赖 MySQL + Redis，并提供 docker-compose.yml 一键部署版本。
+- 服务运行依赖 MySQL 或 PostgreSQL，以及 Redis。Docker Compose 默认提供 MySQL。使用外部 PostgreSQL 时部署应用容器并在向导中选择驱动。
 
 ## 未引入的技术及原因
 
@@ -33,3 +33,10 @@
 | Kafka | 流量规模暂不需要，Phase 1 使用 Redis List 已满足异步统计落盘；后续高可靠消费场景再评估 Redis Stream |
 | Fiber | Fasthttp 与 net/http 生态不兼容，中间件生态弱于 Gin |
 | 微服务 | 单体应用更易于部署和维护，用模块内路由隔离替代服务拆分 |
+
+## PostgreSQL 部署
+
+- 使用空数据库和具备建表、建索引和读写权限的专用账号。在初始化的「数据服务」步骤选择 PostgreSQL，填写 PostgreSQL 连接 URL。外部数据库的证书和 TLS 模式由部署环境配置。
+- 支持环境变量 DB_DRIVER=postgres 和 POSTGRES_DSN 预配连接。初始化还需完成 Redis 测试和管理员验证。已有 MySQL 数据目录及 MYSQL_* 配置继续按原方式加载。
+- PostgreSQL 使用事务锁完成建表和升级。短码匹配、别名及 Redis 缓存统一忽略 ASCII 大小写。统计按应用时区分桶。Docker 默认时区为 Asia/Shanghai。
+- 从已有 MySQL 切换需要单独迁移数据并校验域名、原有短码、序列和统计。安装向导为应用连接到选定的数据库创建结构。

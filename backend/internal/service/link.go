@@ -191,7 +191,14 @@ func (s *LinkService) Create(ctx context.Context, input CreateLinkInput) (model.
 
 		link.Code = base62.Encode(link.ID)
 		for attempt := 0; attempt < 5; attempt++ {
-			err := tx.Model(&link).Update("code", link.Code).Error
+			updateCode := func(db *gorm.DB) error { return db.Model(&link).Update("code", link.Code).Error }
+			var err error
+			if tx.Dialector.Name() == "postgres" {
+				// A failed PostgreSQL statement requires a rollback before retrying.
+				err = tx.Transaction(updateCode)
+			} else {
+				err = updateCode(tx)
+			}
 			if err == nil {
 				break
 			}
@@ -343,7 +350,7 @@ func (s *LinkService) Update(ctx context.Context, id uint64, input UpdateLinkInp
 		}
 		// 检查新码是否已被占用
 		var count int64
-		s.db.WithContext(ctx).Model(&model.Link{}).Where("code = ? AND id != ? AND deleted_at IS NULL", newCode, link.ID).Count(&count)
+		s.db.WithContext(ctx).Model(&model.Link{}).Scopes(shortCodeEquals("code", newCode)).Where("id != ? AND deleted_at IS NULL", link.ID).Count(&count)
 		if count > 0 {
 			return model.Link{}, ErrCodeConflict
 		}
@@ -399,11 +406,11 @@ func (s *LinkService) LegacyResolve(ctx context.Context, identifier string, byID
 		}
 		err = s.db.WithContext(ctx).Where("legacy_id = ? AND deleted_at IS NULL", id).First(&link).Error
 	} else {
-		err = s.db.WithContext(ctx).Where("code = ? AND deleted_at IS NULL", identifier).First(&link).Error
+		err = s.db.WithContext(ctx).Scopes(shortCodeEquals("code", identifier)).Where("deleted_at IS NULL").First(&link).Error
 		if errors.Is(err, gorm.ErrRecordNotFound) {
 			// 查别名表
 			var alias model.LinkCodeAlias
-			aliasErr := s.db.WithContext(ctx).Where("old_code = ?", identifier).First(&alias).Error
+			aliasErr := s.db.WithContext(ctx).Scopes(shortCodeEquals("old_code", identifier)).First(&alias).Error
 			if aliasErr == nil {
 				err = s.db.WithContext(ctx).Where("id = ? AND deleted_at IS NULL", alias.LinkID).First(&link).Error
 			}
@@ -463,11 +470,11 @@ func (s *LinkService) Resolve(ctx context.Context, code string) (ResolveResult, 
 	}
 
 	var link model.Link
-	dbErr := s.db.WithContext(ctx).Where("code = ? AND deleted_at IS NULL", code).First(&link).Error
+	dbErr := s.db.WithContext(ctx).Scopes(shortCodeEquals("code", code)).Where("deleted_at IS NULL").First(&link).Error
 	if errors.Is(dbErr, gorm.ErrRecordNotFound) {
 		// 查别名表：旧码自动跳转到新码
 		var alias model.LinkCodeAlias
-		aliasErr := s.db.WithContext(ctx).Where("old_code = ?", code).First(&alias).Error
+		aliasErr := s.db.WithContext(ctx).Scopes(shortCodeEquals("old_code", code)).First(&alias).Error
 		if aliasErr != nil {
 			return ResolveResult{}, ErrLinkNotFound
 		}
@@ -598,8 +605,17 @@ func validateTargetURL(rawURL string) error {
 	return nil
 }
 
+func shortCodeEquals(column, code string) func(*gorm.DB) *gorm.DB {
+	return func(db *gorm.DB) *gorm.DB {
+		if db.Dialector.Name() == "postgres" {
+			return db.Where("lower("+column+") = lower(?)", code)
+		}
+		return db.Where(column+" = ?", code)
+	}
+}
+
 func isDuplicateError(err error) bool {
-	return strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed")
+	return errors.Is(err, gorm.ErrDuplicatedKey) || strings.Contains(err.Error(), "Duplicate entry") || strings.Contains(err.Error(), "UNIQUE constraint failed")
 }
 
 func normalizeCreateError(err error) error {

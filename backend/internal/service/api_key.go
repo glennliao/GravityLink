@@ -105,9 +105,9 @@ type UpdateKeyInput struct {
 	IPWhitelist *string    `json:"ip_whitelist"`
 }
 
-func (s *APIKeyService) UpdateKey(ctx context.Context, id uint64, input UpdateKeyInput) (*model.ApiKey, error) {
+func (s *APIKeyService) UpdateKey(ctx context.Context, id uint64, input UpdateKeyInput, createdBy uint64) (*model.ApiKey, error) {
 	var key model.ApiKey
-	if err := s.db.WithContext(ctx).First(&key, id).Error; err != nil {
+	if err := s.db.WithContext(ctx).Where("created_by = ?", createdBy).First(&key, id).Error; err != nil {
 		return nil, ErrAPIKeyNotFound
 	}
 	updates := map[string]any{}

@@ -1,10 +1,13 @@
 import { getAccessToken, type AuthConfig } from './auth';
 
+export type DatabaseDriver = 'mysql' | 'postgres';
+
 export interface SetupStatus {
   setup_required: boolean;
   reason: string;
   environment: string;
   database: {
+    driver?: DatabaseDriver;
     host: string;
     port: string;
     database: string;
@@ -35,6 +38,7 @@ export interface SetupStatus {
 
 export interface SetupPayload {
   database: {
+    driver?: DatabaseDriver;
     host: string;
     port: string;
     database: string;
@@ -99,7 +103,7 @@ export async function configureLocalOwner(payload: SetupPayload): Promise<{ veri
   });
 }
 
-export async function testSetupDatabase(payload: SetupPayload): Promise<{ mysql: boolean; redis: boolean; schema_ready: boolean }> {
+export async function testSetupDatabase(payload: SetupPayload): Promise<{ mysql: boolean; database: boolean; driver: DatabaseDriver; redis: boolean; schema_ready: boolean }> {
   return setupRequest('/api/setup/database/test', {
     method: 'POST',
     body: JSON.stringify(payload),

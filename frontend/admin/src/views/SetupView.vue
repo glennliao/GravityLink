@@ -1,6 +1,6 @@
 <script setup lang="ts">
 import BrandMark from "../components/BrandMark.vue";
-import { computed, onMounted, reactive, ref } from 'vue';
+import { computed, onMounted, reactive, ref, watch } from 'vue';
 import { useRoute, useRouter } from 'vue-router';
 import { Check, ChevronLeft, ChevronRight, Clipboard, Database, KeyRound, ShieldCheck } from '@lucide/vue';
 import {
@@ -27,6 +27,7 @@ import {
   configureLocalOwner,
   setupAuthConfig,
   testSetupDatabase,
+  type DatabaseDriver,
   type SetupPayload,
 } from '../setup';
 import { useSetupStore } from '../stores/setup';
@@ -59,6 +60,8 @@ const form = reactive({
   username: '',
   password: '',
   passwordConfirm: '',
+  databaseDriver: 'mysql' as DatabaseDriver,
+  postgresDSN: '',
   mysqlHost: 'mysql',
   mysqlPort: '3306',
   mysqlDatabase: 'gravitylink',
@@ -76,9 +79,16 @@ const form = reactive({
 const localReady = computed(
   () => form.username.trim().length >= 3 && form.password.length >= 10 && form.password === form.passwordConfirm,
 );
-const databaseReady = computed(
-  () => Boolean(form.mysqlDSN.trim()) || Boolean(form.mysqlHost && form.mysqlPort && form.mysqlDatabase && form.mysqlUser),
-);
+const databaseReady = computed(() => {
+  if (form.databaseDriver === 'postgres') {
+    return Boolean(form.postgresDSN.trim()) || Boolean(status.value?.database.driver === 'postgres' && status.value.database.dsn_configured);
+  }
+  return Boolean(form.mysqlDSN.trim()) || Boolean(form.mysqlHost && form.mysqlPort && form.mysqlDatabase && form.mysqlUser);
+});
+watch(() => [form.databaseDriver, form.postgresDSN, form.mysqlHost, form.mysqlPort,
+  form.mysqlDatabase, form.mysqlUser, form.mysqlPassword, form.mysqlParams, form.mysqlDSN,
+  form.redisHost, form.redisPort, form.redisAddr, form.redisPassword, form.redisDB],
+() => { dbTested.value = false; }, { flush: 'sync' });
 const adminOrigin = computed(() => form.adminBaseURL.trim().replace(/\/+$/, ''));
 const setupRedirectURI = computed(() => `${adminOrigin.value}/setup/auth/callback`);
 const loginRedirectURI = computed(() => `${adminOrigin.value}/auth/callback`);
@@ -117,6 +127,7 @@ function hydrateFromStatus() {
   form.adminBaseURL = s.auth.admin_base_url || window.location.origin;
   form.allowedRoles = s.auth.allowed_roles?.join(', ') || 'admin';
   form.username = s.auth.owner_username;
+  form.databaseDriver = s.database.driver ?? 'mysql';
   form.mysqlHost = s.database.host || 'mysql';
   form.mysqlPort = s.database.port || '3306';
   form.mysqlDatabase = s.database.database || 'gravitylink';
@@ -127,22 +138,19 @@ function hydrateFromStatus() {
   form.redisDB = s.redis.db || 0;
   authVerified.value = s.auth.verified;
   ownerName.value = s.auth.owner_username;
-  // 后端 draft 已保存数据库配置时（Logto 回调后页面重载），标记为已测试
-  if (s.database.dsn_configured) {
-    dbTested.value = true;
-  }
 }
 
 function payload(): SetupPayload {
   return {
     database: {
+      driver: form.databaseDriver,
       host: form.mysqlHost.trim(),
       port: form.mysqlPort.trim(),
       database: form.mysqlDatabase.trim(),
       user: form.mysqlUser.trim(),
       password: form.mysqlPassword,
       params: form.mysqlParams.trim(),
-      dsn: form.mysqlDSN.trim(),
+      dsn: (form.databaseDriver === 'postgres' ? form.postgresDSN : form.mysqlDSN).trim(),
     },
     redis: {
       host: form.redisHost.trim(),
@@ -206,7 +214,7 @@ async function testConnections() {
   busy.value = true;
   error.value = '';
   try {
-    const result = await testSetupDatabase(payload());
+    await testSetupDatabase(payload());
     dbTested.value = true;
     message.success(
       '连接成功，可以继续初始化',
@@ -295,7 +303,7 @@ function messageOf(err: unknown): string {
       </div>
 
       <NSteps :current="step" vertical class="setup-steps">
-        <NStep title="数据服务" description="MySQL 与 Redis">
+        <NStep title="数据服务" description="数据库与 Redis">
           <template #icon><Database :size="16" /></template>
         </NStep>
         <NStep title="管理员身份" description="Logto 或本地账号">
@@ -318,7 +326,7 @@ function messageOf(err: unknown): string {
           <p class="eyebrow">首次配置</p>
           <h1>{{ step === 1 ? '连接数据服务' : step === 2 ? '建立管理员身份' : '确认并启用' }}</h1>
           <p class="muted">
-            {{ step === 1 ? 'GravityLink 依赖 MySQL 与 Redis，先确认它们可以连通。' : step === 2 ? '首位完成验证的账号将成为超级管理员。' : '检查配置摘要，完成后立即进入管理端。' }}
+            {{ step === 1 ? '先测试数据库和 Redis 的连接。' : step === 2 ? '首位完成验证的账号将成为超级管理员。' : '检查配置摘要，完成后立即进入管理端。' }}
           </p>
         </div>
         <span class="muted">步骤 {{ step }} / 3</span>
@@ -331,30 +339,42 @@ function messageOf(err: unknown): string {
 
       <!-- 步骤 1：数据服务 -->
       <div v-if="step === 1" class="setup-step">
-        <NCard title="MySQL" size="small" class="setup-card">
+        <NCard title="数据库" size="small" class="setup-card">
           <template #header-extra><span class="muted">保存短链、域名、落地页、用户与统计数据</span></template>
-          <NForm label-placement="top">
-            <div class="form-grid">
-              <NFormItem label="Host" class="span-2"><NInput v-model:value="form.mysqlHost" /></NFormItem>
-              <NFormItem label="Port"><NInput v-model:value="form.mysqlPort" /></NFormItem>
-              <NFormItem label="Database"><NInput v-model:value="form.mysqlDatabase" /></NFormItem>
-              <NFormItem label="User"><NInput v-model:value="form.mysqlUser" autocomplete="username" /></NFormItem>
-              <NFormItem label="Password">
-                <NInput v-model:value="form.mysqlPassword" type="password" show-password-on="click" autocomplete="new-password" />
-              </NFormItem>
-              <NFormItem label="连接参数" class="span-4"><NInput v-model:value="form.mysqlParams" /></NFormItem>
-            </div>
-            <NCollapse class="span-4">
-              <NCollapseItem title="使用完整 DSN" name="dsn">
-                <NFormItem label="MYSQL_DSN"><NInput v-model:value="form.mysqlDSN" /></NFormItem>
-              </NCollapseItem>
-            </NCollapse>
+          <NForm label-placement="top" :disabled="busy">
+            <NFormItem label="数据库类型">
+              <NRadioGroup v-model:value="form.databaseDriver">
+                <NRadioButton value="mysql">MySQL</NRadioButton>
+                <NRadioButton value="postgres">PostgreSQL</NRadioButton>
+              </NRadioGroup>
+            </NFormItem>
+            <NFormItem v-if="form.databaseDriver === 'postgres'" label="PostgreSQL 连接 URL">
+              <NInput v-model:value="form.postgresDSN" type="password" show-password-on="click"
+                autocomplete="off" placeholder="postgres://user:password@host:5432/gravitylink?sslmode=verify-full" />
+            </NFormItem>
+            <template v-else>
+              <div class="form-grid">
+                <NFormItem label="Host" class="span-2"><NInput v-model:value="form.mysqlHost" /></NFormItem>
+                <NFormItem label="Port"><NInput v-model:value="form.mysqlPort" /></NFormItem>
+                <NFormItem label="Database"><NInput v-model:value="form.mysqlDatabase" /></NFormItem>
+                <NFormItem label="User"><NInput v-model:value="form.mysqlUser" autocomplete="username" /></NFormItem>
+                <NFormItem label="Password">
+                  <NInput v-model:value="form.mysqlPassword" type="password" show-password-on="click" autocomplete="new-password" />
+                </NFormItem>
+                <NFormItem label="连接参数" class="span-4"><NInput v-model:value="form.mysqlParams" /></NFormItem>
+              </div>
+              <NCollapse class="span-4">
+                <NCollapseItem title="使用完整 DSN" name="dsn">
+                  <NFormItem label="MYSQL_DSN"><NInput v-model:value="form.mysqlDSN" /></NFormItem>
+                </NCollapseItem>
+              </NCollapse>
+            </template>
           </NForm>
         </NCard>
 
         <NCard title="Redis" size="small" class="setup-card">
           <template #header-extra><span class="muted">用于访问缓存、计数和异步队列</span></template>
-          <NForm label-placement="top">
+          <NForm label-placement="top" :disabled="busy">
             <div class="form-grid">
               <NFormItem label="Host" class="span-2"><NInput v-model:value="form.redisHost" /></NFormItem>
               <NFormItem label="Port"><NInput v-model:value="form.redisPort" /></NFormItem>
@@ -496,8 +516,9 @@ function messageOf(err: unknown): string {
       <div v-else class="setup-step">
         <NCard size="small" class="setup-card">
           <div class="review-row">
-            <span>MySQL</span>
-            <strong>{{ form.mysqlHost }}:{{ form.mysqlPort }} / {{ form.mysqlDatabase }}</strong>
+            <span>{{ form.databaseDriver === 'postgres' ? 'PostgreSQL' : 'MySQL' }}</span>
+            <strong v-if="form.databaseDriver === 'postgres'">连接已配置</strong>
+            <strong v-else>{{ form.mysqlHost }}:{{ form.mysqlPort }} / {{ form.mysqlDatabase }}</strong>
             <NButton text type="primary" size="small" @click="editDatabase">修改</NButton>
           </div>
           <div class="review-row">
